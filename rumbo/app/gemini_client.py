@@ -1,0 +1,509 @@
+"""Integración con Gemini (API key de AI Studio o Vertex AI) + modo demo sin credenciales.
+
+Pensado para el NIVEL GRATUITO de la API de Gemini (sin facturación):
+- Modelo por defecto: gemini-3.5-flash-lite (el de más cuota gratis y bueno leyendo PDFs).
+- Si un modelo se queda sin cuota (429) o no existe (404), prueba los de respaldo.
+- Errores traducidos al español.
+- Archivos grandes se suben con la Files API (gratis) en vez de ir dentro de la petición.
+"""
+import io
+import os
+import re
+import time
+from datetime import date, timedelta
+from typing import Optional
+
+from pydantic import BaseModel
+
+from .models import Evaluacion, Silabo, TemaSemana
+
+MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+RESPALDO = [m.strip() for m in os.getenv("GEMINI_RESPALDO", "gemini-3.1-flash-lite,gemini-3.6-flash").split(",") if m.strip()]
+LIMITE_INLINE = 15 * 1024 * 1024  # por encima de esto los archivos van por la Files API
+# IA local con Gemma (Ollama): "auto" = se usa si no hay internet o se acabó la cuota; "siempre"; "no".
+IA_LOCAL = os.getenv("IA_LOCAL", "auto").lower()
+AVISO_LOCAL = "🔌 Respondido con Gemma en tu computadora (Gemini no estaba disponible).\n\n"
+
+
+
+
+class NodoConocimiento(BaseModel):
+    id: str
+    concepto: str
+    descripcion: str
+    nivel: str = "base"
+
+class ConexionConocimiento(BaseModel):
+    origen: str
+    destino: str
+    relacion: str = "requiere"
+
+class MapaConocimiento(BaseModel):
+    nodos: list[NodoConocimiento]
+    conexiones: list[ConexionConocimiento]
+    ruta_recomendada: list[str] = []
+
+class TeachBack(BaseModel):
+    respuesta_ia: str
+    pregunta: str
+    comprension: int
+    vacios: list[str] = []
+    siguiente_reto: str = ""
+
+
+class Pregunta(BaseModel):
+    enunciado: str
+    opciones: list[str]
+    correcta: int  # índice en `opciones`
+    explicacion: str
+
+
+class Simulacro(BaseModel):
+    preguntas: list[Pregunta]
+
+
+class ErrorGemini(Exception):
+    """Error de Gemini ya explicado en español. `http` es el código que devuelve nuestra API."""
+
+    def __init__(self, texto: str, http: int = 502):
+        super().__init__(texto)
+        self.http = http
+
+
+def modo_demo() -> bool:
+    if os.getenv("DEMO_MODE") == "1":
+        return True
+    if IA_LOCAL == "siempre":
+        return False
+    return not (os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or os.getenv("GOOGLE_CLOUD_PROJECT") or os.getenv("OPENROUTER_API_KEY"))
+
+
+def usa_api_key() -> bool:
+    return bool(os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY"))
+
+
+_CLIENTE = None
+
+
+def _client():
+    global _CLIENTE
+    if _CLIENTE is None:
+        from google import genai
+
+        if usa_api_key():
+            _CLIENTE = genai.Client(api_key=os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY"))
+        else:
+            _CLIENTE = genai.Client(
+                vertexai=True,
+                project=os.environ["GOOGLE_CLOUD_PROJECT"],
+                location=os.getenv("GOOGLE_CLOUD_LOCATION", "global"),
+            )
+    return _CLIENTE
+
+
+def _es_ejemplo(files) -> bool:
+    """Los botones «Probar con ejemplo» mandan un archivo falso que dice 'demo': no gastamos cuota en él."""
+    return bool(files) and all(d == b"demo" for d, _ in files)
+
+
+def _codigo(exc) -> Optional[int]:
+    c = getattr(exc, "code", None) or getattr(exc, "status_code", None)
+    try:
+        return int(c)
+    except (TypeError, ValueError):
+        return None
+
+
+def _espera_sugerida(exc) -> float:
+    m = re.search(r"retry(?:Delay| in)[^0-9]*([0-9.]+)\s*s", str(exc), re.I)
+    return float(m.group(1)) if m else 0.0
+
+
+def traducir(exc) -> ErrorGemini:
+    if isinstance(exc, ErrorGemini):
+        return exc
+    c, t = _codigo(exc), str(exc)
+    tl = t.lower()
+    if c == 429 or "resource_exhausted" in tl or "quota" in tl:
+        if "per day" in tl or "perday" in tl or "requests_per_day" in tl:
+            return ErrorGemini("Se acabó la cuota gratuita de Gemini de hoy. Se renueva cada día; mientras tanto usa «Probar con ejemplo».", 429)
+        return ErrorGemini("Gemini está recibiendo demasiadas peticiones (límite del plan gratuito). Espera un minuto y vuelve a intentarlo.", 429)
+    if c in (401, 403) or "api key not valid" in tl or "api_key_invalid" in tl or "permission" in tl:
+        if "free tier" in tl or "billing" in tl:
+            return ErrorGemini("Esta API key pertenece a un proyecto sin acceso gratuito a Gemini. Crea una key nueva en AI Studio con «Create API key in new project».", 403)
+        return ErrorGemini("La API key de Gemini no es válida o no tiene permiso. Revisa que la copiaste completa.", 403)
+    if c == 404 or "not found" in tl:
+        return ErrorGemini(f"El modelo «{MODEL}» no está disponible para tu key. Prueba con otro en GEMINI_MODEL.", 502)
+    if c == 400 and ("size" in tl or "too large" in tl or "payload" in tl):
+        return ErrorGemini("El archivo es demasiado grande para Gemini. Súbelo en partes o, si es un video, solo el audio (mp3).", 413)
+    if c == 400:
+        return ErrorGemini(f"Gemini no pudo procesar el archivo (¿está dañado o protegido?). Detalle: {t[:200]}", 400)
+    if c and c >= 500:
+        return ErrorGemini("Gemini está saturado o caído en este momento. Inténtalo en unos minutos.", 503)
+    if "getaddrinfo" in tl or "connection" in tl or "timed out" in tl:
+        return ErrorGemini("No hay conexión con Gemini. Revisa tu internet.", 503)
+    return ErrorGemini(f"Error inesperado de Gemini: {t[:300]}", 502)
+
+
+def _a_gemini(contents):
+    """Convierte textos y tuplas (bytes, mime) en partes de Gemini (los grandes van por la Files API)."""
+    from google.genai import types
+
+    archivos = [c for c in contents if not isinstance(c, str)]
+    grande = sum(len(d) for d, _ in archivos) > LIMITE_INLINE
+    out = []
+    for c in contents:
+        if isinstance(c, str):
+            out.append(c)
+            continue
+        d, m = c
+        if grande and usa_api_key() and len(d) > 2 * 1024 * 1024:
+            try:
+                out.append(_subir(d, m))
+                continue
+            except ErrorGemini:
+                raise
+            except Exception as exc:  # noqa: BLE001
+                raise traducir(exc) from exc
+        out.append(types.Part.from_bytes(data=d, mime_type=m))
+    return out
+
+
+def _local(contents, schema) -> str:
+    from . import local_ai
+
+    try:
+        return local_ai.generar(contents, schema)
+    except local_ai.SinIALocal as e:
+        raise ErrorGemini(str(e), 503) from e
+
+
+def ultimo_motor() -> str:
+    return getattr(_ESTADO, "motor", "gemini")
+
+
+import threading  # noqa: E402
+
+_ESTADO = threading.local()
+
+
+def _llamar(contents, config=None, schema: Optional[dict] = None) -> str:
+    """Gemini con reintentos y modelos de respaldo; si no hay internet o cuota, Gemma local (Ollama)."""
+    from . import local_ai
+
+    _ESTADO.motor = "gemini"
+    if IA_LOCAL == "siempre" or (IA_LOCAL != "no" and modo_sin_gemini()):
+        _ESTADO.motor = "gemma"
+        return _local(contents, schema)
+    try:
+        return _llamar_gemini(_a_gemini(contents), config)
+    except ErrorGemini as e:
+        # Sin conexión, cuota agotada o Gemini caído → Gemma remota o local si está configurada.
+        if IA_LOCAL != "no" and e.http in (429, 503) and local_ai.disponible():
+            _ESTADO.motor = "gemma"
+            return _local(contents, schema)
+        if e.http == 503 and IA_LOCAL != "no":
+            raise ErrorGemini(str(e) + " Revisa la configuración del servicio Gemma.", 503) from e
+        raise
+
+
+def modo_sin_gemini() -> bool:
+    """No hay credenciales de Gemini: usamos Gemma remoto o local si está configurado."""
+    return not (os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or os.getenv("GOOGLE_CLOUD_PROJECT"))
+
+
+def _llamar_gemini(contents, config=None) -> str:
+    """Llama a Gemini con reintento ante límite por minuto y modelos de respaldo. Devuelve el texto."""
+    ultimo = None
+    for modelo in [MODEL] + [m for m in RESPALDO if m != MODEL]:
+        for intento in range(2):
+            try:
+                resp = _client().models.generate_content(model=modelo, contents=contents, config=config)
+                texto = resp.text
+                if not texto:
+                    raise ErrorGemini("Gemini devolvió una respuesta vacía (puede que el archivo no se pudiera leer o se bloqueara por seguridad).", 502)
+                return texto
+            except ErrorGemini:
+                raise
+            except Exception as exc:  # noqa: BLE001
+                ultimo, c = exc, _codigo(exc)
+                tl = str(exc).lower()
+                if c == 429 and intento == 0 and "per day" not in tl:
+                    time.sleep(min(max(_espera_sugerida(exc), 5.0), 30.0))
+                    continue
+                if c in (429, 404):
+                    break  # siguiente modelo de respaldo
+                if c and c >= 500 and intento == 0:
+                    time.sleep(3)
+                    continue
+                raise traducir(exc) from exc
+    raise traducir(ultimo)
+
+
+def _limpiar_json(t: str) -> str:
+    t = t.strip()
+    if t.startswith("```"):
+        t = re.sub(r"^```[a-zA-Z]*\s*|\s*```$", "", t)
+    return t
+
+
+def _generar_json(contents: list, schema: type[BaseModel]):
+    from google.genai import types
+
+    try:
+        texto = _llamar(contents, types.GenerateContentConfig(response_mime_type="application/json", response_schema=schema),
+                        schema=schema.model_json_schema())
+    except ErrorGemini as e:
+        if e.http != 400:
+            raise
+        # Algunos esquemas no los acepta el modelo: lo describimos en el prompt.
+        extra = ["Responde SOLO con JSON que cumpla este esquema:\n" + str(schema.model_json_schema())]
+        texto = _llamar(contents + extra, types.GenerateContentConfig(response_mime_type="application/json"),
+                        schema=schema.model_json_schema())
+    try:
+        return schema.model_validate_json(_limpiar_json(texto))
+    except Exception as exc:
+        raise ErrorGemini("La IA respondió en un formato inesperado. Vuelve a intentarlo.", 502) from exc
+
+
+PROMPT_SILABO = """Eres un asistente que lee silabos universitarios peruanos.
+Fecha de hoy: {hoy}. Si el silabo da fechas sin año, asume el próximo año académico coherente con hoy.
+
+Extrae: nombre del curso, evaluaciones (nombre, fecha YYYY-MM-DD, peso porcentual, temas) y el temario por semana.
+
+Reglas estrictas:
+- NUNCA inventes una fecha. Si no está clara, pon fecha = null y añade el campo a `campos_dudosos`.
+- Si el silabo dice "semana N" sin fecha exacta, deja fecha = null y anótalo en `campos_dudosos`.
+- `confianza` es alta/media/baja según la legibilidad del documento.
+- Si el silabo indica la nota aprobatoria, ponla en `nota_aprobatoria`; si no, null.
+- Responde en español."""
+
+PROMPT_SIMULACRO = """Crea {n} preguntas de opción múltiple (4 opciones, una sola correcta) para un simulacro de examen universitario.
+Curso: {curso}
+Temas: {temas}
+Mezcla niveles de dificultad, evita preguntas triviales y da una explicación breve de la respuesta correcta.
+`correcta` es el índice (0-3) de la opción correcta. Responde en español."""
+
+
+def extraer_silabo(data: bytes, mime: str) -> Silabo:
+    if modo_demo() or data == b"demo":
+        return silabo_demo(date.today())
+    contents = _partes([(data, mime)]) + [PROMPT_SILABO.format(hoy=date.today().isoformat())]
+    return _generar_json(contents, Silabo)
+
+
+def generar_simulacro(curso: str, temas: list[str], n: int = 5, estilo: str = "") -> Simulacro:
+    if modo_demo():
+        return simulacro_demo()
+    prompt = PROMPT_SIMULACRO.format(n=n, curso=curso, temas=", ".join(temas) or "todo el curso")
+    if estilo:
+        prompt += f"\nImita el estilo de examen de este profesor: {estilo}"
+    return _generar_json([prompt], Simulacro)
+
+
+# ---------- Modo demo (sin credenciales) ----------
+
+def silabo_demo(hoy: date) -> Silabo:
+    return Silabo(
+        curso="Cálculo II (demo)",
+        evaluaciones=[
+            Evaluacion(nombre="Parcial", fecha=(hoy + timedelta(days=12)).isoformat(), peso_pct=30,
+                       temas=["Integrales indefinidas", "Técnicas de integración", "Integral definida"]),
+            Evaluacion(nombre="Examen final", fecha=(hoy + timedelta(days=40)).isoformat(), peso_pct=40,
+                       temas=["todo el curso"]),
+            Evaluacion(nombre="Práctica calificada 3", fecha=None, peso_pct=10, temas=["Series"]),
+        ],
+        temario_semanal=[
+            TemaSemana(semana=1, tema="Integrales indefinidas"),
+            TemaSemana(semana=2, tema="Técnicas de integración"),
+            TemaSemana(semana=3, tema="Integral definida"),
+            TemaSemana(semana=4, tema="Aplicaciones de la integral"),
+            TemaSemana(semana=5, tema="Integrales impropias"),
+            TemaSemana(semana=6, tema="Sucesiones y series"),
+        ],
+        confianza="media",
+        campos_dudosos=["fecha de la Práctica calificada 3"],
+    )
+
+
+def simulacro_demo() -> Simulacro:
+    return Simulacro(preguntas=[
+        Pregunta(enunciado="¿Cuál es la integral indefinida de 2x?",
+                 opciones=["x² + C", "2x² + C", "x + C", "2 + C"], correcta=0,
+                 explicacion="La antiderivada de 2x es x², más la constante de integración."),
+        Pregunta(enunciado="¿Qué técnica conviene para ∫ x·eˣ dx?",
+                 opciones=["Sustitución simple", "Integración por partes", "Fracciones parciales", "Sustitución trigonométrica"],
+                 correcta=1, explicacion="Es un producto de un polinomio y una exponencial: se resuelve por partes."),
+        Pregunta(enunciado="Según el teorema fundamental del cálculo, ∫ₐᵇ f(x)dx = ...",
+                 opciones=["f(b) − f(a)", "F(b) − F(a), con F' = f", "f'(b) − f'(a)", "F(a) − F(b)"],
+                 correcta=1, explicacion="Se evalúa una antiderivada F de f en los extremos."),
+    ])
+
+
+# ---------- Apuntes y exámenes pasados ----------
+class ApunteTema(BaseModel):
+    tema: str
+    semana: Optional[int] = None
+    resumen: str
+    puntos: list[str]
+    preguntas_clave: list[str]
+
+
+class Apuntes(BaseModel):
+    apuntes: list[ApunteTema]
+    temas_sin_cubrir: list[str] = []
+    transcripcion: str = ""
+
+
+class TemaFrec(BaseModel):
+    tema: str
+    veces: int
+
+
+class AnalisisExamenes(BaseModel):
+    num_preguntas: Optional[int] = None
+    tipo: str = "desarrollo"
+    duracion_min: Optional[int] = None
+    temas_frecuentes: list[TemaFrec]
+    estilo: str
+    consejos: list[str]
+
+
+MIME_GEMINI = {"audio/x-wav": "audio/wav", "audio/wave": "audio/wav", "audio/mp3": "audio/mpeg"}
+
+
+def _subir(d: bytes, m: str):
+    """Sube un archivo a la Files API (gratis, se borra solo a las 48 h) y espera a que esté listo."""
+    from google.genai import types
+
+    f = _client().files.upload(file=io.BytesIO(d), config=types.UploadFileConfig(mime_type=m))
+    limite = time.time() + 180
+    while getattr(f.state, "name", str(f.state)) == "PROCESSING" and time.time() < limite:
+        time.sleep(3)
+        f = _client().files.get(name=f.name)
+    if getattr(f.state, "name", str(f.state)) == "FAILED":
+        raise ErrorGemini("Gemini no pudo procesar el video o audio. Prueba con otro formato (mp4 o mp3).", 400)
+    return f
+
+
+def _partes(files):
+    """Normaliza los archivos a tuplas (bytes, mime); _llamar los convierte para Gemini o Gemma."""
+    return [(d, MIME_GEMINI.get(m, m)) for d, m in files]
+
+
+def generar_apuntes(files, temas: list[str]) -> Apuntes:
+    if modo_demo() or _es_ejemplo(files):
+        return Apuntes(apuntes=[ApunteTema(tema="Integrales indefinidas", semana=1, resumen="La integral indefinida es la familia de antiderivadas de f; siempre lleva +C.",
+                       puntos=["∫xⁿ dx = xⁿ⁺¹/(n+1) + C (n ≠ −1)", "Es lineal: se separa suma y se saca la constante", "Se verifica derivando el resultado"],
+                       preguntas_clave=["¿Por qué aparece la constante C?", "¿Cómo compruebas una integral?"])],
+                       temas_sin_cubrir=["Integrales impropias", "Sucesiones y series"])
+    p = ("Eres un tutor universitario. A partir de los apuntes adjuntos, redacta apuntes claros por tema: resumen breve, puntos clave y preguntas clave. "
+         "Usa SOLO el contenido del material. Asigna `semana` según el temario (formato 'Semana N: tema'); null si no está claro. "
+         "Si hay audio o video, transcríbelo en `transcripcion` y úsalo también para los apuntes. Temas del silabo: " + (", ".join(temas) or "no indicados") +
+         ". Lista en `temas_sin_cubrir` los temas del silabo que el material no cubre. Español.")
+    return _generar_json(_partes(files) + [p], Apuntes)
+
+
+def analizar_examenes(files, temas: list[str]) -> AnalisisExamenes:
+    if modo_demo() or _es_ejemplo(files):
+        return AnalisisExamenes(num_preguntas=3, tipo="desarrollo", duracion_min=90, temas_frecuentes=[TemaFrec(tema="Técnicas de integración", veces=4), TemaFrec(tema="Integral definida", veces=3), TemaFrec(tema="Series", veces=2)],
+                                estilo="Problemas de desarrollo con 3 partes; primero un cálculo directo y luego una aplicación.",
+                                consejos=["Practica integración por partes: aparece en casi todos los exámenes.", "Entrena problemas de aplicación con unidades."])
+    p = ("Analiza estos exámenes y prácticas pasados de un mismo curso. Cuenta cuántas veces aparece cada tema (temas del silabo: " + (", ".join(temas) or "no indicados") +
+         "), describe el estilo de preguntas del profesor y da 3 consejos de enfoque. "
+         "Deduce además el formato típico de un examen de este curso: `num_preguntas` (cantidad de preguntas o problemas por examen; si varía, la más frecuente), "
+         "`tipo` (alternativas, desarrollo o mixto) y `duracion_min` si el documento la indica. Usa null si no puedes determinarlo: no lo inventes. Español.")
+    return _generar_json(_partes(files) + [p], AnalisisExamenes)
+
+
+def responder(curso: str, contexto: str, pregunta: str) -> str:
+    if modo_demo():
+        return f"(Modo demo) Buena pregunta sobre {curso}. Con Gemini conectado respondería usando tus apuntes. Tu pregunta: «{pregunta}»."
+    p = (f"Eres un tutor de {curso}. Responde en español, claro y breve, basándote primero en los apuntes del estudiante; "
+         f"si no cubren la duda, dilo y responde con conocimiento general.\nApuntes:\n{contexto[:15000]}\nPregunta: {pregunta}")
+    r = _llamar([p])
+    return (AVISO_LOCAL + r) if ultimo_motor() == "gemma" else r
+
+
+# ---------- Ejercicios, revisión de procedimientos y trabajos grupales ----------
+class Ejercicio(BaseModel):
+    tema: str
+    enunciado: str
+    metodo_esperado: str
+    solucion_modelo: str
+
+
+class Ejercicios(BaseModel):
+    ejercicios: list[Ejercicio]
+
+
+class Revision(BaseModel):
+    metodo_coincide: bool
+    coherente: bool
+    errores: list[str]
+    feedback: str
+    nota: float
+
+
+class Feedback(BaseModel):
+    resumen: str
+    fortalezas: list[str]
+    mejoras: list[str]
+    nota_estimada: float
+
+
+def generar_ejercicios(curso, temas, n, contexto) -> Ejercicios:
+    if modo_demo():
+        base = [Ejercicio(tema="Técnicas de integración", enunciado="Calcula ∫ x·eˣ dx.", metodo_esperado="Integración por partes con u = x y dv = eˣ dx.",
+                          solucion_modelo="du = dx, v = eˣ → ∫ x eˣ dx = x eˣ − ∫ eˣ dx = x eˣ − eˣ + C."),
+                Ejercicio(tema="Integrales indefinidas", enunciado="Calcula ∫ (3x² + 2x) dx.", metodo_esperado="Integrar término a término con la regla de la potencia.",
+                          solucion_modelo="∫3x² dx = x³; ∫2x dx = x² → x³ + x² + C.")]
+        return Ejercicios(ejercicios=[base[i % 2] for i in range(n)])
+    p = (f"Crea {n} problemas de desarrollo para el curso {curso} sobre estos temas: {', '.join(temas) or 'todo el curso'}. "
+         "Imita el estilo del profesor según el contexto. En `metodo_esperado` indica el método que enseña el curso según el contexto; "
+         "en `solucion_modelo` da la resolución paso a paso. Español.\nContexto:\n" + contexto[:12000])
+    return _generar_json([p], Ejercicios)
+
+
+def revisar_solucion(files, enunciado, metodo, modelo, contexto) -> Revision:
+    if modo_demo() or _es_ejemplo(files):
+        return Revision(metodo_coincide=True, coherente=False, errores=["Paso 3: omitiste el signo negativo al restar ∫eˣ dx."],
+                        feedback="Elegiste bien el método (integración por partes), pero un paso no se sigue del anterior. Revisa los signos.", nota=14.0)
+    p = ("Eres un docente exigente pero justo. El estudiante subió su solución (imagen o PDF) a este problema.\n"
+         f"Problema: {enunciado}\nMétodo esperado: {metodo}\nSolución modelo: {modelo}\nContexto del curso (apuntes y estilo del profesor):\n{contexto[:10000]}\n"
+         "Evalúa: `metodo_coincide` (usa el método del curso; solo puedes juzgar según el contexto, y si este no lo define dilo en feedback), "
+         "`coherente` (cada paso se sigue del anterior, sin saltos injustificados ni errores de álgebra o lógica), `errores` (cita el paso), "
+         "`feedback` breve y `nota` de 0 a 20. Si no puedes leer la solución, pon nota 0 y dilo. Español.")
+    return _generar_json(_partes(files) + [p], Revision)
+
+
+def dar_feedback(files, consigna) -> Feedback:
+    if modo_demo() or _es_ejemplo(files):
+        return Feedback(resumen="Trabajo claro y bien estructurado, con conclusiones que podrían apoyarse mejor en datos.",
+                        fortalezas=["Introducción y objetivos claros", "Buena organización de secciones"], mejoras=["Cita las fuentes en cada sección", "Desarrolla la conclusión con resultados concretos"], nota_estimada=15.0)
+    p = ("Da feedback a este trabajo grupal universitario. " + (f"Consigna o rúbrica: {consigna}. " if consigna else "No hay rúbrica: evalúa claridad, estructura, rigor y conclusiones. ")
+         + "Devuelve resumen, fortalezas, mejoras concretas y una `nota_estimada` de 0 a 20. Español.")
+    return _generar_json(_partes(files) + [p], Feedback)
+
+
+def generar_mapa_conocimiento(curso: str, contexto: str, temas: list[str]) -> MapaConocimiento:
+    if modo_demo():
+        return MapaConocimiento(nodos=[
+            NodoConocimiento(id="distribucion", concepto="Distribución normal", descripcion="Modelo de probabilidad simétrico que sirve como base para muchos procedimientos inferenciales."),
+            NodoConocimiento(id="error", concepto="Error estándar", descripcion="Mide la variabilidad esperada de un estadístico entre muestras."),
+            NodoConocimiento(id="confianza", concepto="Nivel de confianza", descripcion="Porcentaje de confianza asociado al procedimiento de estimación."),
+            NodoConocimiento(id="intervalo", concepto="Intervalo de confianza", descripcion="Rango de valores plausibles para un parámetro poblacional.", nivel="aplicacion")],
+            conexiones=[ConexionConocimiento(origen="distribucion", destino="error"), ConexionConocimiento(origen="distribucion", destino="confianza"), ConexionConocimiento(origen="error", destino="intervalo"), ConexionConocimiento(origen="confianza", destino="intervalo")],
+            ruta_recomendada=["distribucion", "error", "confianza", "intervalo"])
+    prompt=(f"Eres un diseñador instruccional. Crea un mapa de conocimiento para {curso}. Extrae de 5 a 12 conceptos importantes del material y conecta solo dependencias pedagógicas reales. "
+            "Cada nodo debe tener id corto sin espacios, concepto, descripción breve y nivel (base/intermedio/aplicacion). Las conexiones van desde el prerrequisito hacia el concepto que depende de él. "
+            "ruta_recomendada debe ordenar los ids desde fundamentos hasta aplicación. No inventes temas ajenos al material. Temario: " + ", ".join(temas) + "\nMaterial del estudiante:\n" + contexto[:14000])
+    return _generar_json([prompt], MapaConocimiento)
+
+def teachback_turno(curso: str, tema: str, contexto: str, historial: list[dict], explicacion: str) -> TeachBack:
+    if modo_demo():
+        return TeachBack(respuesta_ia="Creo que entendí la idea general, pero no estoy seguro de cómo se aplica.", pregunta=f"¿Podrías explicarme con un ejemplo cómo se relaciona {tema} con un problema de {curso}?", comprension=65, vacios=["Falta un ejemplo aplicado", "No se explicó el vínculo con otros conceptos"], siguiente_reto="Dame un ejemplo cotidiano y señala qué dato necesitarías para aplicar el concepto.")
+    prompt=(f"Actúa como un estudiante principiante que está aprendiendo {tema} en el curso {curso}. El usuario es quien enseña. No finjas entender si faltan pasos: formula dudas concretas, detecta saltos lógicos y plantea un caso donde la explicación pueda fallar. "
+            "Evalúa la explicación más reciente con comprension de 0 a 100; vacios debe listar conceptos o pasos omitidos. respuesta_ia debe sonar como estudiante, pregunta debe ser una sola pregunta útil y siguiente_reto un desafío breve. "
+            "Adáptate a lo que ya te enseñaron y no reveles de inmediato una solución completa. Usa como referencia el material disponible, sin contradecirlo.\nMaterial:\n" + contexto[:10000] + "\nConversación previa:\n" + str(historial[-8:])[:5000] + "\nExplicación nueva del usuario:\n" + explicacion[:4000])
+    return _generar_json([prompt], TeachBack)

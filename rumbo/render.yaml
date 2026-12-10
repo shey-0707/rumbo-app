@@ -1,0 +1,27 @@
+services:
+  - type: web
+    name: rumbo-app
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/health
+    envVars:
+      - key: REQUIRE_AUTH
+        value: "1"
+      - key: IA_LOCAL
+        value: auto
+      - key: STORE
+        value: firestore
+      - key: GEMMA_MODEL
+        value: google/gemma-4-26b-a4b-it:free
+      - key: GEMMA_API_BASE
+        value: https://openrouter.ai/api/v1
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: OPENROUTER_API_KEY
+        sync: false
+      - key: GOOGLE_CLOUD_PROJECT
+        sync: false
+      - key: FIREBASE_SERVICE_ACCOUNT_JSON
+        sync: false
