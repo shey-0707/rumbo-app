@@ -1,7 +1,7 @@
 /* Rumbo offline: guarda la app en el navegador para abrirla sin internet.
    Las llamadas a /api/ nunca se guardan: siempre van al servidor. */
-const CACHE = "rumbo-v35";
-const BASE = ["/", "/manifest.json", "/icon.svg", "/icon-192.png", "/icon-512.png", "/nubi.svg", "/nubi-mascota.svg", "/format.js", "/vendor/mathjax/tex-svg.js"];
+const CACHE = "rumbo-v38";
+const BASE = ["/", "/manifest.json", "/icon.svg", "/icon-192.png", "/icon-512.png", "/nubi.svg", "/nubi-mascota.svg", "/format.js", "/course-cover.js?v=38", "/design.css?v=38", "/vendor/mathjax/tex-svg.js", "/covers/stats.webp", "/covers/computer.webp", "/covers/code.webp", "/covers/discrete.webp", "/covers/math.webp", "/covers/physics.webp", "/covers/chem.webp", "/covers/bio.webp", "/covers/business.webp", "/covers/language.webp", "/covers/design.webp", "/covers/humanities.webp", "/covers/general.webp", "/covers/engineering.webp", "/covers/law.webp", "/covers/geography.webp"];
 
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(BASE)).then(() => self.skipWaiting()));

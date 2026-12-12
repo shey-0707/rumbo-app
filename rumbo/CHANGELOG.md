@@ -1,3 +1,18 @@
+## v38 — Portadas fotográficas por asignatura
+- 16 imágenes temáticas generadas de estilo fotográfico, almacenadas como WebP local. Selección automática por nombre del curso; materias de la misma categoría pueden compartir portada.
+- Portadas de proporción 2:1, sin iconos ni texto superpuesto, incluidas en la caché offline. No requiere API de imágenes ni modifica datos, backend o funcionalidades.
+- Se adapta la prueba de portadas al nuevo formato.
+
+## v37 — Portadas ilustradas de cursos
+- Portadas SVG locales según el nombre de la materia, con ilustraciones temáticas y variaciones estables.
+- Se elimina el rótulo Mi curso y se conserva el nombre, estado, botones y datos. Las portadas no requieren IA remota ni conexión tras almacenar la app.
+- Se mantiene el diseño adaptable y toda la lógica de v36.
+
+## v36 — Rediseño visual adaptable
+- Nueva capa CSS, tarjetas de cursos, navegación por cuadrícula y Nubi en Inicio.
+- Diseño adaptable con rejillas y controles para celular, tablet y laptop; desplazamiento interno del calendario y los mapas.
+- Se preservan los manejadores de eventos, datos, API, proveedores, Firestore y funciones de v35. Caché actualizada.
+
 ## v30 — Identidades separadas y modo sin conexión
 - Nubi recupera su avatar de conejo, independiente de la brújula de Rumbo.
 - El avatar se incluye en la caché offline.
