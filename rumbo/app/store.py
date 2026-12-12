@@ -156,27 +156,21 @@ class Firestore:
         return d.to_dict() if d.exists else None
 
     def crear_usuario(self, uid, correo, sal, h, perfil):
+        # El índice determinista evita que dos registros simultáneos usen el mismo correo.
         if self.usuario_por_correo(correo):
             return False
-        clave_correo = hashlib.sha256(
-            correo.strip().lower().encode("utf-8")
-        ).hexdigest()
+        clave_correo = hashlib.sha256(correo.strip().lower().encode("utf-8")).hexdigest()
         indice = self.fs.collection("rumbo_correos").document(clave_correo)
         usuario = self.fs.collection("rumbo_usuarios").document(uid)
+
         @self.firestore.transactional
         def tx(t):
-            existente = indice.get(transaction=t)
+            existente = t.get(indice)
             if existente.exists:
                 return False
             t.create(indice, {"uid": uid})
-            t.create(usuario, {
-                "id": uid,
-                "correo": correo,
-                "sal": sal,
-                "hash": h,
-                "perfil": json.dumps(perfil),
-                "creado": time.time()
-            })
+            t.create(usuario, {"id": uid, "correo": correo, "sal": sal, "hash": h,
+                               "perfil": json.dumps(perfil), "creado": time.time()})
             return True
         return tx(self.fs.transaction())
 
@@ -211,14 +205,14 @@ class Firestore:
         tx = self.fs.transaction()
         @self.firestore.transactional
         def leer(t):
-            meta = root.get(transaction=t)
+            meta = t.get(root)
             if not meta.exists:
                 return 0, {"c": []}
             info = meta.to_dict()
             refs = [root.collection("partes").document(f"{i:04d}") for i in range(info["partes"])]
             valores = []
             for ref in refs:
-                snap = ref.get(transaction=t)
+                snap = t.get(ref)
                 if not snap.exists:
                     raise RuntimeError("La sincronización de tus datos está incompleta. Inténtalo de nuevo.")
                 valores.append(snap.to_dict()["contenido"])
@@ -233,7 +227,7 @@ class Firestore:
 
         @self.firestore.transactional
         def tx(t):
-            actual_doc = root.get(transaction=t)
+            actual_doc = t.get(root)
             anterior = actual_doc.to_dict() if actual_doc.exists else None
             actual = anterior["version"] if anterior else 0
             if actual != base:
@@ -242,7 +236,7 @@ class Firestore:
                             for i in range(anterior["partes"])]
                     valores = []
                     for ref in refs:
-                        snap = ref.get(transaction=t)
+                        snap = t.get(ref)
                         if not snap.exists:
                             raise RuntimeError("La sincronización de tus datos está incompleta. Inténtalo de nuevo.")
                         valores.append(snap.to_dict()["contenido"])

@@ -1,6 +1,6 @@
 /* Rumbo offline: guarda la app en el navegador para abrirla sin internet.
    Las llamadas a /api/ nunca se guardan: siempre van al servidor. */
-const CACHE = "rumbo-v12";
+const CACHE = "rumbo-v16";
 const BASE = ["/", "/manifest.json", "/icon.svg", "/icon-192.png", "/icon-512.png"];
 
 self.addEventListener("install", e => {

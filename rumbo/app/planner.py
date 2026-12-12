@@ -87,7 +87,7 @@ def generar_plan(
 
         add(f - timedelta(days=1),
             {"tipo": "simulacro", "tema": f"Simulacro de {e.nombre}", "minutos": MIN_SIMULACRO,
-             "evaluacion": e.nombre, "temas": temas})
+             "evaluacion": e.nombre, "temas": temas, "modalidad": e.modalidad})
         inicio = f + timedelta(days=1)
 
     limite = horas_por_dia * 60
@@ -110,7 +110,7 @@ def generar_plan(
     return {
         "curso": silabo.curso,
         "evaluaciones": [
-            {"nombre": e.nombre, "fecha": f.isoformat(), "dias_restantes": (f - hoy).days, "peso_pct": e.peso_pct}
+            {"nombre": e.nombre, "fecha": f.isoformat(), "dias_restantes": (f - hoy).days, "peso_pct": e.peso_pct, "modalidad": e.modalidad}
             for f, e in evals
         ],
         "plan": plan,

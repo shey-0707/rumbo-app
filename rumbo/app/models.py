@@ -9,6 +9,7 @@ class Evaluacion(BaseModel):
         description="Fecha en formato YYYY-MM-DD. Null si el silabo no la indica con claridad.",
     )
     peso_pct: Optional[float] = Field(default=None, description="Peso porcentual en la nota final")
+    modalidad: str = Field(default="escrito", description="oral | escrito | trabajo | no indicada")
     temas: list[str] = Field(default_factory=list, description="Temas que evalúa")
 
 

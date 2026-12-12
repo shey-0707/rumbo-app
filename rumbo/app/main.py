@@ -7,6 +7,7 @@ import os
 from fastapi import APIRouter, Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel
 
 from . import gemini_client as gc
@@ -47,7 +48,7 @@ def _falla(texto: str, exc: Exception) -> HTTPException:
 ai = APIRouter(dependencies=[Depends(guard)])  # todos los endpoints que usan Gemini
 
 MAX_BYTES = 15 * 1024 * 1024
-MIMES = {"application/pdf", "image/png", "image/jpeg", "image/webp", "video/mp4", "video/webm", "audio/mpeg", "audio/mp3", "audio/wav", "audio/x-wav", "audio/wave"}
+MIMES = {"application/pdf", "image/png", "image/jpeg", "image/webp", "video/mp4", "video/webm", "audio/mpeg", "audio/mp3", "audio/wav", "audio/x-wav", "audio/wave", "audio/webm", "audio/mp4", "audio/ogg"}
 
 
 @app.get("/api/health")
@@ -138,6 +139,7 @@ def api_teachback(b: TeachBackIn):
 
 class EjIn(BaseModel):
     curso: str
+    modalidad: str = "escrito"
     temas: list[str] = []
     n: int = 3
     contexto: str = ""
@@ -146,7 +148,7 @@ class EjIn(BaseModel):
 @ai.post("/api/ejercicios")
 def api_ejercicios(b: EjIn):
     try:
-        return gc.generar_ejercicios(b.curso, b.temas, max(1, min(b.n, 10)), b.contexto)
+        return gc.generar_ejercicios(b.curso, b.temas, max(1, min(b.n, 10)), b.contexto, b.modalidad)
     except Exception as exc:
         raise _falla("No se pudieron generar ejercicios", exc) from exc
 
@@ -162,17 +164,19 @@ async def api_revisar(archivos: list[UploadFile] = File(...), enunciado: str = F
 
 
 @ai.post("/api/feedback")
-async def api_feedback(archivos: list[UploadFile] = File(...), consigna: str = Form("")):
+async def api_feedback(archivos: list[UploadFile] = File(...), consigna: str = Form(""), rubricas: list[UploadFile] = File(default=[])):
     fs = await _leer(archivos)
     try:
-        return gc.dar_feedback(fs, consigna)
+        return await run_in_threadpool(gc.dar_feedback, fs, consigna, await _leer(rubricas))
     except Exception as exc:
         raise _falla("No se pudo dar feedback", exc) from exc
 
 
 async def _leer(archivos: list[UploadFile]):
     out = []
-    for a in archivos[:6]:
+    if len(archivos) > 6:
+        raise HTTPException(400, "Máximo 6 archivos por apartado.")
+    for a in archivos:
         if a.content_type not in MIMES:
             raise HTTPException(415, "Sube PDF o imágenes.")
         d = await a.read()
@@ -183,10 +187,10 @@ async def _leer(archivos: list[UploadFile]):
 
 
 @ai.post("/api/apuntes")
-async def api_apuntes(archivos: list[UploadFile] = File(...), temas: str = Form("")):
+async def api_apuntes(archivos: list[UploadFile] = File(...), temas: str = Form(""), previos: str = Form("")):
     fs = await _leer(archivos)
     try:
-        return gc.generar_apuntes(fs, [t for t in temas.split("|") if t])
+        return await run_in_threadpool(gc.generar_apuntes, fs, [t for t in temas.split("|") if t], previos)
     except Exception as exc:
         raise _falla("No se pudieron generar los apuntes", exc) from exc
 
@@ -198,6 +202,17 @@ async def api_examenes(archivos: list[UploadFile] = File(...), temas: str = Form
         return gc.analizar_examenes(fs, [t for t in temas.split("|") if t])
     except Exception as exc:
         raise _falla("No se pudo analizar", exc) from exc
+
+
+@ai.post("/api/oral")
+async def api_oral(pregunta: str = Form(...), contexto: str = Form(""), respuesta: str = Form(""), archivos: list[UploadFile] = File(default=[])):
+    if not archivos and not respuesta.strip():
+        raise HTTPException(400, "Sube una grabación o escribe una respuesta.")
+    fs = await _leer(archivos)
+    try:
+        return await run_in_threadpool(gc.revisar_oral, fs, pregunta, contexto, respuesta)
+    except Exception as exc:
+        raise _falla("No se pudo evaluar la respuesta oral", exc) from exc
 
 
 # ---------- Cuentas y sincronización ----------
