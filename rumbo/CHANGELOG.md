@@ -117,4 +117,9 @@ Base: Rumbo_v15_Firestore_corregido. Se conserva la arquitectura y las configura
 ## Ejecutar
 
 Con las dependencias instaladas (`pip install -r requirements.txt`), iniciar `python -m uvicorn app.main:app --reload`. Para probar sin credenciales, configurar `DEMO_MODE=1`. Consultar README.md y .env.ejemplo para la configuración real. En Render conservar las variables de entorno existentes y desplegar el código actualizado; no sustituir las credenciales con valores de ejemplo.
-
+## v24
+- Cambio del color principal de la app a verde.
+- Nuevo logo de Rumbo con conejo.
+- Nuevos íconos de la app con conejo.
+- Mascota de conejito añadida a la sección Pregunta.
+- Actualización de caché del service worker.
