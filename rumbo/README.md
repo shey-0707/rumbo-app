@@ -88,3 +88,6 @@ tests/                tests del planificador
   - **Despliegue en la nube:** utiliza Firestore (`STORE=firestore`, `GOOGLE_CLOUD_PROJECT` y credenciales privadas de servidor). La integración debe probarse con un proyecto real antes de publicar.
 - `REQUIRE_AUTH=1` obliga a tener sesión para usar los endpoints con Gemini, así nadie sin cuenta gasta tu cuota. Úsalo al desplegar.
 - Límite de datos enviados por cuenta: 8 MB. La autenticación (registro e inicio de sesión) no ocupa 8 MB: ese límite corresponde al conjunto de cursos, apuntes, transcripciones y progreso que se sincroniza. En SQLite y Firestore los datos se guardan con compresión zlib transparente cuando conviene; los registros antiguos sin comprimir siguen siendo compatibles.
+
+### Nubi: historial y sincronización (v26)
+El historial de Pregunta se guarda por curso en los datos de la cuenta. Nuevo chat abre una conversación vacía sin borrar las anteriores. El historial se puede reabrir desde la lista lateral. Con sesión iniciada se sincroniza por `/api/datos`; como invitado permanece en el navegador. El botón Sincronizar intenta recuperar y guardar cambios pendientes. El límite existente de 8 MB por cuenta incluye el historial. Las conversaciones de v25 que solo existían en memoria no se pueden recuperar desde el servidor.

@@ -1,3 +1,9 @@
+## v26 — Historial de Nubi y brújula
+- Conversaciones guardadas por curso, con nuevo chat no destructivo y sincronización usando /api/datos.
+- Fusión de conversaciones por ID y mensajes por ID ante conflictos.
+- Estado de guardado y botón de sincronización en Pregunta.
+- Logo de brújula y paleta azul petróleo; se conserva Nubi como asistente sin mascota de conejo.
+
 # Historial de cambios de Rumbo
 
 ## v25 — Nubi, chatbot educativo
@@ -130,3 +136,8 @@ Con las dependencias instaladas (`pip install -r requirements.txt`), iniciar `py
 - Nuevos íconos de la app con conejo.
 - Mascota de conejito añadida a la sección Pregunta.
 - Actualización de caché del service worker.
+
+## v27
+- Se redujo el indicador de estado del usuario en la cabecera.
+- Las fórmulas de apuntes se renderizan como ecuaciones visuales.
+- El asterisco (*) se sustituye por el signo de multiplicación (×) en la visualización.
