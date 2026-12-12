@@ -1,5 +1,12 @@
 # Historial de cambios de Rumbo
 
+## v25 — Nubi, chatbot educativo
+
+- Identidad de la mascota Nubi en Pregunta, con avatar, respuestas de IA, preguntas sugeridas y nuevo chat.
+- Indicador circular integrado en el chat; conversaciones separadas por curso durante la sesión, con hasta seis mensajes recientes de contexto.
+- Conserva la configuración de proveedores y Firestore. Las conversaciones no se guardan en la nube.
+- Caché actualizada a v25.
+
 ## v23 — NeuroLearn: constelaciones
 
 - Ramas distribuidas como grupos de estrellas independientes, con espacio entre grupos.

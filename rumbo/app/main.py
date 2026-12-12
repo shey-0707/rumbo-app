@@ -8,7 +8,8 @@ from fastapi import APIRouter, Depends, FastAPI, File, Form, Header, HTTPExcepti
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+from typing import Literal
 
 from . import gemini_client as gc
 from . import store as st
@@ -96,16 +97,22 @@ def api_simulacro(body: SimulacroIn):
         raise _falla("No se pudo generar el simulacro", exc) from exc
 
 
+class ChatTurn(BaseModel):
+    role: Literal["user", "assistant"]
+    text: str = Field(max_length=1500)
+
+
 class ChatIn(BaseModel):
     curso: str
     contexto: str = ""
     pregunta: str
+    historial: list[ChatTurn] = Field(default_factory=list, max_length=6)
 
 
 @ai.post("/api/chat")
 def api_chat(b: ChatIn):
     try:
-        return {"respuesta": gc.responder(b.curso, b.contexto, b.pregunta[:1000])}
+        return {"respuesta": gc.responder(b.curso, b.contexto, b.pregunta[:1000], [t.model_dump() for t in b.historial])}
     except Exception as exc:
         raise _falla("No se pudo responder", exc) from exc
 
