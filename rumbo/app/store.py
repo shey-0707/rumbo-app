@@ -165,7 +165,7 @@ class Firestore:
 
         @self.firestore.transactional
         def tx(t):
-            existente = t.get(indice)
+            existente = indice.get(transaction=t)
             if existente.exists:
                 return False
             t.create(indice, {"uid": uid})
@@ -205,14 +205,14 @@ class Firestore:
         tx = self.fs.transaction()
         @self.firestore.transactional
         def leer(t):
-            meta = t.get(root)
+            meta = root.get(transaction=t)
             if not meta.exists:
                 return 0, {"c": []}
             info = meta.to_dict()
             refs = [root.collection("partes").document(f"{i:04d}") for i in range(info["partes"])]
             valores = []
             for ref in refs:
-                snap = t.get(ref)
+                snap = ref.get(transaction=t)
                 if not snap.exists:
                     raise RuntimeError("La sincronización de tus datos está incompleta. Inténtalo de nuevo.")
                 valores.append(snap.to_dict()["contenido"])
@@ -227,7 +227,7 @@ class Firestore:
 
         @self.firestore.transactional
         def tx(t):
-            actual_doc = t.get(root)
+            actual_doc = root.get(transaction=t)
             anterior = actual_doc.to_dict() if actual_doc.exists else None
             actual = anterior["version"] if anterior else 0
             if actual != base:
@@ -236,7 +236,7 @@ class Firestore:
                             for i in range(anterior["partes"])]
                     valores = []
                     for ref in refs:
-                        snap = t.get(ref)
+                        snap = ref.get(transaction=t)
                         if not snap.exists:
                             raise RuntimeError("La sincronización de tus datos está incompleta. Inténtalo de nuevo.")
                         valores.append(snap.to_dict()["contenido"])

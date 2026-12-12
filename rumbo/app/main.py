@@ -3,6 +3,7 @@ from pathlib import Path
 
 import json
 import os
+import logging
 
 from fastapi import APIRouter, Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse
@@ -283,9 +284,25 @@ def me_editar(d: dict, uid: str = Depends(usuario_actual)):
     return st.publico(DB.usuario(uid))
 
 
+def _error_sync(operacion, exc):
+    # No enviar datos, credenciales ni trazas de excepciones al navegador.
+    tipo = type(exc).__name__
+    logging.getLogger("uvicorn.error").error("Sincronización %s: %s", operacion, tipo)
+    if tipo in {"PermissionDenied", "Forbidden", "Unauthenticated", "DefaultCredentialsError", "RefreshError"}:
+        return HTTPException(503, "Firestore: revisa los permisos o credenciales del servidor.")
+    if tipo in {"ResourceExhausted", "TooManyRequests"}:
+        return HTTPException(503, "Firestore: cuota o límite de solicitudes alcanzado.")
+    if tipo in {"DeadlineExceeded", "ServiceUnavailable", "Aborted"}:
+        return HTTPException(503, "Firestore: servicio temporalmente no disponible. Reintenta.")
+    return HTTPException(500, f"No se pudo {operacion} los datos en el servidor ({tipo}).")
+
+
 @app.get("/api/datos")
 def datos_leer(uid: str = Depends(usuario_actual)):
-    v, d = DB.leer_datos(uid)
+    try:
+        v, d = DB.leer_datos(uid)
+    except Exception as exc:
+        raise _error_sync("leer", exc) from exc
     return {"version": v, "datos": d}
 
 
@@ -307,9 +324,11 @@ async def datos_guardar(request: Request, uid: str = Depends(usuario_actual)):
     except Exception:
         raise HTTPException(422, "Formato inválido.")
     try:
-        return {"version": DB.escribir_datos(uid, base, datos)}
+        return {"version": await run_in_threadpool(DB.escribir_datos, uid, base, datos)}
     except st.Conflicto as c:
         return JSONResponse({"conflicto": True, "version": c.version, "datos": c.datos}, status_code=409)
+    except Exception as exc:
+        raise _error_sync("guardar", exc) from exc
 
 
 app.include_router(ai)

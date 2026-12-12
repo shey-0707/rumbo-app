@@ -141,3 +141,12 @@ Con las dependencias instaladas (`pip install -r requirements.txt`), iniciar `py
 - Se redujo el indicador de estado del usuario en la cabecera.
 - Las fórmulas de apuntes se renderizan como ecuaciones visuales.
 - El asterisco (*) se sustituye por el signo de multiplicación (×) en la visualización.
+
+## v28
+- Se ajustó el tamaño de las fórmulas para que coincida con el texto normal del apunte.
+
+## v29
+- Corrige la lectura de documentos en transacciones Firestore (registro, lectura, escritura y conflictos).
+- Muestra el motivo del fallo de sincronización sin exponer credenciales.
+- Conserva cambios locales pendientes y bloquea el cierre de sesión hasta guardarlos.
+- Mantiene las correcciones visuales de v28.
