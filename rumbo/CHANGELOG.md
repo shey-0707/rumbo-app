@@ -1,3 +1,9 @@
+## v30 — Identidades separadas y modo sin conexión
+- Nubi recupera su avatar de conejo, independiente de la brújula de Rumbo.
+- El avatar se incluye en la caché offline.
+- Mensaje de modo sin conexión más preciso y protección del borrador de Nubi cuando el navegador está offline.
+- Se conserva el historial y la sincronización de v29.
+
 ## v26 — Historial de Nubi y brújula
 - Conversaciones guardadas por curso, con nuevo chat no destructivo y sincronización usando /api/datos.
 - Fusión de conversaciones por ID y mensajes por ID ante conflictos.
@@ -150,3 +156,13 @@ Con las dependencias instaladas (`pip install -r requirements.txt`), iniciar `py
 - Muestra el motivo del fallo de sincronización sin exponer credenciales.
 - Conserva cambios locales pendientes y bloquea el cierre de sesión hasta guardarlos.
 - Mantiene las correcciones visuales de v28.
+
+## v31
+- Nubi animado en la cabecera: parpadeo, orejas y pequeños saltos; balanceo durante la generación de respuestas.
+- Avatares del historial estáticos, respeto a la preferencia de movimiento reducido y recurso SVG en caché offline.
+- Se conserva la brújula de Rumbo y no se modifica la persistencia.
+
+## v32
+- Nubi interpreta pares de asteriscos como negrita en las respuestas nuevas y en el historial existente.
+- Se conserva el tamaño y color del texto de las respuestas y se escapa el HTML no confiable.
+- No cambia el almacenamiento ni la sincronización.

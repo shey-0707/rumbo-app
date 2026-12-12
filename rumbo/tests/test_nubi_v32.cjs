@@ -1,0 +1,16 @@
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const s=fs.readFileSync('app/static/index.html','utf8');
+const ctx=vm.createContext({esc:s=>String(s??'').replace(/[&<>\"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))});
+const start=s.indexOf('function nubiFormat('),end=s.indexOf('\n',s.indexOf('function nubiBubble('));
+vm.runInContext(s.slice(start,end)+'\nthis.format=nubiFormat;this.bubble=nubiBubble;',ctx);
+assert.equal(ctx.format('Hola **Estadística aplicada I**.'),'Hola <strong>Estadística aplicada I</strong>.');
+assert.equal(ctx.format('**uno** y **dos**\nSiguiente línea'),' <strong>uno</strong> y <strong>dos</strong>\nSiguiente línea'.trimStart());
+assert.equal(ctx.format('n * p y **sin cerrar'),'n * p y **sin cerrar');
+assert.equal(ctx.format('`**código**` y **texto**'),'`**código**` y <strong>texto</strong>');
+assert.equal(ctx.format('**<img src=x onerror=alert(1)>**'),'<strong>&lt;img src=x onerror=alert(1)&gt;</strong>');
+assert.equal(ctx.format('<script>alert(1)</script>'),'&lt;script&gt;alert(1)&lt;/script&gt;');
+assert(ctx.bubble('assistant','**hola**').includes('<strong>hola</strong>'));
+assert(ctx.bubble('user','**hola**').includes('**hola**'));
+assert(s.includes('.nubi-message-body>strong{'));
+assert(s.includes('.nubi-message .bub strong{display:inline;font-size:inherit'));
+console.log('Nubi: negrita, historial, tamaño de texto y escape HTML verificados.');

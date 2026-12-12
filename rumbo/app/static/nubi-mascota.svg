@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 112 112">
+  <title>Nubi, mascota de Rumbo</title>
+  <style>
+    .pet{animation:hop 5.8s ease-in-out infinite;transform-origin:56px 91px}
+    .left{transform-origin:43px 43px;animation:earL 5.8s ease-in-out infinite}
+    .right{transform-origin:69px 43px;animation:earR 5.8s ease-in-out infinite}
+    .eyes{transform-origin:56px 57px;animation:blink 4.7s linear infinite}
+    .shadow{transform-origin:56px 96px;animation:shadow 5.8s ease-in-out infinite}
+    @keyframes hop{0%,72%,100%{transform:translateY(0)}78%{transform:scale(1.045,.96)}84%{transform:translateY(-6px) scale(.98,1.03)}90%{transform:translateY(0) scale(1.04,.97)}95%{transform:translateY(0)}}
+    @keyframes earL{0%,60%,100%{transform:rotate(-10deg)}69%{transform:rotate(-22deg)}79%{transform:rotate(-5deg)}90%{transform:rotate(-13deg)}}
+    @keyframes earR{0%,60%,100%{transform:rotate(10deg)}69%{transform:rotate(23deg)}79%{transform:rotate(4deg)}90%{transform:rotate(13deg)}}
+    @keyframes blink{0%,44%,49%,94%,100%{transform:scaleY(1)}46%,96%{transform:scaleY(.12)}}
+    @keyframes shadow{0%,72%,90%,100%{transform:scale(1);opacity:.22}84%{transform:scale(.72);opacity:.12}}
+    @media(prefers-reduced-motion:reduce){.pet,.left,.right,.eyes,.shadow{animation:none}.left{transform:rotate(-10deg)}.right{transform:rotate(10deg)}}
+  </style>
+  <rect width="112" height="112" rx="25" fill="#24566d"/>
+  <ellipse class="shadow" cx="56" cy="96" rx="29" ry="5" fill="#102d3b" opacity=".22"/>
+  <g class="pet">
+    <ellipse cx="77" cy="83" rx="9" ry="10" fill="#d9e8f0"/>
+    <ellipse cx="56" cy="77" rx="23" ry="20" fill="#eaf2f6"/>
+    <ellipse cx="56" cy="79" rx="14" ry="13" fill="#fff"/>
+    <ellipse cx="41" cy="92" rx="10" ry="5.5" fill="#fff"/><ellipse cx="71" cy="92" rx="10" ry="5.5" fill="#fff"/>
+    <g class="left"><ellipse cx="43" cy="27" rx="9" ry="19" fill="#fff"/><ellipse cx="43" cy="27" rx="4" ry="12" fill="#d9e8f0"/></g>
+    <g class="right"><ellipse cx="69" cy="27" rx="9" ry="19" fill="#fff"/><ellipse cx="69" cy="27" rx="4" ry="12" fill="#d9e8f0"/></g>
+    <ellipse cx="56" cy="56" rx="29" ry="24" fill="#fff"/>
+    <g class="eyes" fill="#172c3d"><ellipse cx="45" cy="55" rx="3.1" ry="4.3"/><ellipse cx="67" cy="55" rx="3.1" ry="4.3"/><circle cx="44" cy="53.7" r=".9" fill="#fff"/><circle cx="66" cy="53.7" r=".9" fill="#fff"/></g>
+    <ellipse cx="38" cy="63" rx="5" ry="2.5" fill="#f0c9d0"/><ellipse cx="74" cy="63" rx="5" ry="2.5" fill="#f0c9d0"/>
+    <path d="M52 62Q56 59 60 62Q56 68 52 62" fill="#dc8fa4"/>
+    <path d="M56 65v2m-5 0q2.5 4 5 0q2.5 4 5 0" fill="none" stroke="#172c3d" stroke-width="1.5" stroke-linecap="round"/>
+    <ellipse cx="41" cy="79" rx="5" ry="8" fill="#fff" transform="rotate(-18 41 79)"/><ellipse cx="71" cy="79" rx="5" ry="8" fill="#fff" transform="rotate(18 71 79)"/>
+  </g>
+</svg>
