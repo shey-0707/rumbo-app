@@ -187,7 +187,16 @@ async def _leer(archivos: list[UploadFile]):
 
 
 @ai.post("/api/apuntes")
-async def api_apuntes(archivos: list[UploadFile] = File(...), temas: str = Form(""), previos: str = Form("")):
+async def api_apuntes(archivos: list[UploadFile] = File(default=[]), temas: str = Form(""), previos: str = Form("")):
+    if not archivos:
+        try:
+            notas = json.loads(previos)
+            if not isinstance(notas, list) or not notas:
+                raise ValueError()
+            for nota in notas:
+                gc.ApunteTema.model_validate(nota)
+        except (ValueError, TypeError):
+            raise HTTPException(400, "Sube material o selecciona apuntes existentes para mejorar.")
     fs = await _leer(archivos)
     try:
         return await run_in_threadpool(gc.generar_apuntes, fs, [t for t in temas.split("|") if t], previos)
