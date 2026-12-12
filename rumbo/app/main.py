@@ -236,6 +236,41 @@ async def api_oral(pregunta: str = Form(...), contexto: str = Form(""), respuest
         raise _falla("No se pudo evaluar la respuesta oral", exc) from exc
 
 
+@ai.post("/api/sustentacion")
+async def api_sustentacion(trabajo: list[UploadFile] = File(...),
+                           rubricas: list[UploadFile] = File(default=[]),
+                           audio: list[UploadFile] = File(default=[]),
+                           parte: str = Form(...), consigna: str = Form(""),
+                           historial: str = Form("[]"), respuesta: str = Form("")):
+    if not parte.strip() or len(parte) > 2000:
+        raise HTTPException(400, "Indica la parte que expondrás (máximo 2000 caracteres).")
+    if len(consigna) > 5000 or len(respuesta) > 12000 or len(historial) > 30000:
+        raise HTTPException(400, "El texto o historial supera el límite permitido.")
+    if not trabajo or (not audio and not respuesta.strip()) or len(audio) > 1:
+        raise HTTPException(400, "Adjunta el trabajo y una grabación o respuesta escrita.")
+    doc_mimes = {"application/pdf", "image/png", "image/jpeg", "image/webp"}
+    if any(a.content_type not in doc_mimes for a in trabajo + rubricas):
+        raise HTTPException(415, "El trabajo y la rúbrica deben ser PDF o imágenes.")
+    if any(not (a.content_type or "").startswith("audio/") for a in audio):
+        raise HTTPException(415, "Adjunta un archivo de audio compatible.")
+    try:
+        prev = json.loads(historial)
+        if not isinstance(prev, list) or len(prev) > 8 or any(
+            not isinstance(t, dict) or set(t) != {"pregunta", "respuesta", "feedback"}
+            or any(not isinstance(v, str) or len(v) > 4000 for v in t.values()) for t in prev
+        ):
+            raise ValueError()
+    except (ValueError, TypeError):
+        raise HTTPException(400, "Historial de sustentación inválido.")
+    fs, rs, au = await _leer(trabajo), await _leer(rubricas), await _leer(audio)
+    if any(not data for data, _ in fs + rs + au):
+        raise HTTPException(400, "Hay un archivo vacío.")
+    try:
+        return await run_in_threadpool(gc.revisar_sustentacion, fs, rs, au, parte.strip(), consigna, prev, respuesta)
+    except Exception as exc:
+        raise _falla("No se pudo analizar la sustentación", exc) from exc
+
+
 # ---------- Cuentas y sincronización ----------
 def _err(e: st.ErrorUsuario):
     return HTTPException(e.codigo, e.texto)

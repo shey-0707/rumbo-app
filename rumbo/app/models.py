@@ -11,6 +11,8 @@ class Evaluacion(BaseModel):
     peso_pct: Optional[float] = Field(default=None, description="Peso porcentual en la nota final")
     modalidad: str = Field(default="escrito", description="oral | escrito | trabajo | no indicada")
     temas: list[str] = Field(default_factory=list, description="Temas que evalúa")
+    semana: Optional[int] = Field(default=None, ge=1, description="Semana de la evaluación si el sílabo la indica")
+    semana_desde: Optional[int] = Field(default=None, ge=1, description="Semana inicial del contenido evaluado si se indica explícitamente")
 
 
 class TemaSemana(BaseModel):

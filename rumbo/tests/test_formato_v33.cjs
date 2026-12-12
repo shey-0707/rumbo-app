@@ -1,0 +1,16 @@
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const ctx=vm.createContext({});vm.runInContext(fs.readFileSync('app/static/format.js','utf8'),ctx);const F=ctx.RumboFormat;
+assert(F.inline('**Frecuencia ($f_i$)**').includes('<strong>Frecuencia (<span class="rumbo-math"'));
+assert(F.inline('$h_i = f_i / n$').includes('data-rumbo-tex="h_i = f_i / n"'));
+assert(F.block('### Tema\n\n- Uno\n- Dos').includes('<ul><li>Uno</li><li>Dos</li></ul>'));
+assert(F.block('| A | B |\n| --- | --- |\n| 1 | 2 |').includes('<table>'));
+assert(F.legacyTex('P(A) = n(A)/n(Omega)').includes('\\frac{n\\left(A\\right)}{n\\left(\\Omega \\right)}'));
+assert(F.legacyTex('P(A/B) = P(A ^ B)/P(B)').includes('\\mid'));
+assert(F.legacyTex('P(X = x) = (e^(-lambda) * lambda^x) / x!').includes('\\frac{'));
+assert(!F.inline('<img src=x onerror=alert(1)>').includes('<img'));
+assert(F.inline('S/ 30 y $5').includes('$5'));
+const s=fs.readFileSync('app/static/index.html','utf8');vm.runInContext(s.slice(s.indexOf('function practiceCatalog('),s.indexOf('function refreshScope('))+'\nthis.scopeOptions=scopeOptions;',ctx);
+const c={silabo:{temario_semanal:[{semana:2,tema:'Pareto'},{semana:3,tema:'Media'}]},apuntes:[{semana:2,tema:'Pareto'},{semana:2,tema:'Tablas'}]};
+assert.equal(JSON.stringify(ctx.scopeOptions(c,'week')[0].temas),'["Pareto","Tablas"]');assert.equal(ctx.scopeOptions(c,'topic').length,3);
+assert(s.includes('id="prN"'));assert(s.includes('id="exScope"'));assert(s.includes('practiceSets[id]'));
+console.log('Formato matemático, Markdown seguro y selección por semana/tema verificados.');

@@ -1,0 +1,15 @@
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const s=fs.readFileSync('app/static/index.html','utf8'),ctx=vm.createContext({});
+vm.runInContext(s.slice(s.indexOf('function examEvaluations('),s.indexOf('function examCurrent('))+';this.scope=examScope;this.weeks=examWeeks;this.evals=examEvaluations;',ctx);
+const c={silabo:{evaluaciones:[{nombre:'PC1',semana:4,temas:[]},{nombre:'PC2',semana:8,semana_desde:5,temas:[]},{nombre:'Trabajo',modalidad:'trabajo'}],temario_semanal:[{semana:1,tema:'Datos cualitativos'},{semana:2,tema:'Pareto'},{semana:3,tema:'Media'},{semana:4,tema:'Dispersión'},{semana:5,tema:'Probabilidad'},{semana:8,tema:'Binomial'}]},apuntes:[{semana:3,tema:'Media',resumen:'NOTA_MEDIA'},{semana:5,tema:'Probabilidad',resumen:'NOTA_FUTURA'}]};
+const plain=x=>JSON.parse(JSON.stringify(x));
+assert.equal(ctx.evals(c).length,2);assert.deepEqual(plain(ctx.weeks(c.silabo.evaluaciones[0])),[1,4]);
+let x=ctx.scope(c,c.silabo.evaluaciones[0],1,4);assert.deepEqual(plain(x.temas),['Datos cualitativos','Pareto','Media','Dispersión']);assert(x.contexto.includes('NOTA_MEDIA'));assert(!x.contexto.includes('NOTA_FUTURA'));
+x=ctx.scope(c,c.silabo.evaluaciones[1],5,8);assert.deepEqual(plain(x.temas),['Probabilidad','Binomial']);
+x=ctx.scope(c,{nombre:'PC1',semana:4,temas:['Pareto']},1,4);assert.deepEqual(plain(x.temas),['Pareto']);assert(!x.contexto.includes('NOTA_MEDIA'));
+assert.deepEqual(plain(ctx.weeks({nombre:'PC2',temas:['Semanas 5 a 8']})),[5,8]);
+assert.deepEqual(plain(ctx.weeks({nombre:'PC2',semana:9,temas:['Semanas 5-8']})),[5,8]);
+assert.throws(()=>ctx.scope(c,{nombre:'PC1',temas:[]},'', ''),/semanas/);
+assert.throws(()=>ctx.scope(c,{nombre:'PC1',temas:[]},5,4),/semanas/);
+assert(s.includes("scope=selectedScope('ex')"));assert(s.includes("temas:scope.temas"));
+console.log('Simulacros por evaluación: cobertura explícita, semanas, exclusión de temas posteriores y falta de datos verificados.');

@@ -166,3 +166,22 @@ Con las dependencias instaladas (`pip install -r requirements.txt`), iniciar `py
 - Nubi interpreta pares de asteriscos como negrita en las respuestas nuevas y en el historial existente.
 - Se conserva el tamaño y color del texto de las respuestas y se escapa el HTML no confiable.
 - No cambia el almacenamiento ni la sincronización.
+
+## v33
+- Presentación compartida de Markdown y LaTeX en Nubi, apuntes, práctica, exámenes, trabajos y TeachBack/NeuroLearn.
+- MathJax local (SVG), sin necesidad de CDN ni archivos de fuentes; caché offline actualizada.
+- Conversión prudente de fórmulas antiguas con grupos, potencias y fracciones; texto original como respaldo.
+- No se modifica el contenido almacenado ni la lógica de Firestore.
+- Práctica configurable de 1 a 10 ejercicios y alcance por curso, semana o tema, con material pertinente.
+- Simulacros con alcance configurable; límites visibles según modalidad. Práctica y examen de desarrollo con estados independientes.
+
+## v34
+- Examen: selección de una evaluación real del sílabo; alcance explícito o semanas confirmadas, sin temas posteriores.
+- Se conserva la práctica libre por semana, tema o curso y el formato matemático de v33.
+- Edición y extracción de semanas de evaluación; acceso desde el calendario sin iniciar un examen equivocado.
+
+
+## v35
+- Ensayo de sustentación en Trabajos con micrófono, audio adjunto o texto, documento y rúbrica, preguntas de seguimiento y feedback por turno.
+- Se conservan las modalidades de examen escrito de desarrollo, alternativas y oral, vinculadas al sílabo.
+- El audio y los ensayos no se guardan en Firestore; requieren conexión para el análisis.
