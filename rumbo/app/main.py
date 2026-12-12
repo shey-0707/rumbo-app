@@ -114,10 +114,14 @@ class MapaIn(BaseModel):
     curso: str
     contexto: str = ""
     temas: list[str] = []
+    mapa: gc.MapaConocimiento | None = None
+    nodo_id: str | None = None
 
 @ai.post("/api/mapa-conocimiento")
 def api_mapa(b: MapaIn):
     try:
+        if b.mapa is not None and b.nodo_id:
+            return gc.ampliar_rama_conocimiento(b.curso, b.contexto, b.temas, b.mapa, b.nodo_id)
         return gc.generar_mapa_conocimiento(b.curso, b.contexto, b.temas)
     except Exception as exc:
         raise _falla("No se pudo construir el mapa", exc) from exc

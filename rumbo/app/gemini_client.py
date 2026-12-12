@@ -32,6 +32,7 @@ class NodoConocimiento(BaseModel):
     concepto: str
     descripcion: str
     nivel: str = "base"
+    padre_id: Optional[str] = None
 
 class ConexionConocimiento(BaseModel):
     origen: str
@@ -42,6 +43,7 @@ class MapaConocimiento(BaseModel):
     nodos: list[NodoConocimiento]
     conexiones: list[ConexionConocimiento]
     ruta_recomendada: list[str] = []
+    es_demo: bool = False
 
 class TeachBack(BaseModel):
     respuesta_ia: str
@@ -49,6 +51,7 @@ class TeachBack(BaseModel):
     comprension: int
     vacios: list[str] = []
     siguiente_reto: str = ""
+    es_demo: bool = False
 
 
 class Pregunta(BaseModel):
@@ -521,25 +524,102 @@ def dar_feedback(files, consigna, rubricas=None) -> Feedback:
 
 def generar_mapa_conocimiento(curso: str, contexto: str, temas: list[str]) -> MapaConocimiento:
     if modo_demo():
-        return MapaConocimiento(nodos=[
+        return MapaConocimiento(es_demo=True, nodos=[
             NodoConocimiento(id="distribucion", concepto="Distribución normal", descripcion="Modelo de probabilidad simétrico que sirve como base para muchos procedimientos inferenciales."),
             NodoConocimiento(id="error", concepto="Error estándar", descripcion="Mide la variabilidad esperada de un estadístico entre muestras."),
             NodoConocimiento(id="confianza", concepto="Nivel de confianza", descripcion="Porcentaje de confianza asociado al procedimiento de estimación."),
             NodoConocimiento(id="intervalo", concepto="Intervalo de confianza", descripcion="Rango de valores plausibles para un parámetro poblacional.", nivel="aplicacion")],
             conexiones=[ConexionConocimiento(origen="distribucion", destino="error"), ConexionConocimiento(origen="distribucion", destino="confianza"), ConexionConocimiento(origen="error", destino="intervalo"), ConexionConocimiento(origen="confianza", destino="intervalo")],
             ruta_recomendada=["distribucion", "error", "confianza", "intervalo"])
-    prompt=(f"Eres un diseñador instruccional. Crea un mapa de conocimiento para {curso}. Extrae de 5 a 24 conceptos importantes del material y conecta solo dependencias pedagógicas reales. "
-            "Cada nodo debe tener id corto sin espacios, concepto, descripción breve y nivel (base/intermedio/aplicacion). Las conexiones van desde el prerrequisito hacia el concepto que depende de él. "
-            "ruta_recomendada debe ordenar los ids desde fundamentos hasta aplicación. No inventes temas ajenos al material. Temario: " + ", ".join(temas) + "\nMaterial del estudiante:\n" + contexto[:14000])
-    return _generar_json([prompt], MapaConocimiento)
+    prompt=(f"Eres un diseñador instruccional. Crea un mapa de conocimiento detallado para {curso}. "
+            "No te quedes en los títulos del sílabo. Examina TODOS los temas y apuntes y subdivide cada unidad en conceptos, subtemas y conceptos mínimos que puedan evaluarse por separado. "
+            "Busca entre 40 y 80 nodos si la extensión del curso lo permite, hasta 100 como máximo; para material breve usa solo los conceptos pertinentes. "
+            "Construye ramas principales, subramas y hojas, idealmente 3 a 5 niveles cuando tenga sentido. Incluye definiciones, propiedades, tipos, condiciones, métodos, fórmulas (como concepto con fórmula en descripción), interpretación y aplicaciones presentes en el material. "
+            "Por ejemplo, no agrupes todas las medidas de tendencia central en una hoja: separa media, mediana, moda y sus variantes cuando correspondan. "
+            "No repitas sinónimos ni conviertas semanas, exámenes, entregas o actividades administrativas en conceptos. No inventes contenido fuera del temario; distingue cuando una descomposición es conceptual y no aparece desarrollada en los apuntes. "
+            "Cada nodo debe tener id único corto sin espacios, concepto breve y específico, descripción de una frase y nivel (base/intermedio/aplicacion) y padre_id: id del concepto superior que lo contiene temáticamente, o null para una rama principal. "
+            "Usa una jerarquía sin ciclos; no incluyas el curso como nodo porque la interfaz lo añade. Las conexiones adicionales van desde el prerrequisito hacia el concepto que depende de él, solo si son relaciones académicas reales. "
+            "ruta_recomendada debe ordenar los ids desde fundamentos hasta aplicación. Completa primero la jerarquía y devuelve JSON compacto. Temario: " + ", ".join(temas) + "\nMaterial del estudiante:\n" + contexto[:48000])
+    resultado = _generar_json([prompt], MapaConocimiento)
+    resultado.es_demo = False
+    return resultado
+
+
+def ampliar_rama_conocimiento(curso: str, contexto: str, temas: list[str], mapa: MapaConocimiento, nodo_id: str) -> MapaConocimiento:
+    """Una sola llamada por expansión explícita. No cambia los nodos previos."""
+    from unicodedata import normalize, combining
+    def key(text):
+        return ' '.join(''.join(c for c in normalize('NFD', text.casefold()) if not combining(c)).split())
+    if mapa.es_demo or modo_demo():
+        raise ErrorGemini("La ampliación requiere un mapa real y un proveedor de IA activo.", 400)
+    target = next((n for n in mapa.nodos if n.id == nodo_id), None)
+    if target is None:
+        raise ErrorGemini("Selecciona un concepto del mapa.", 400)
+    remaining = 160 - len(mapa.nodos)
+    if remaining <= 0:
+        raise ErrorGemini("El mapa alcanzó el límite de 160 conceptos.", 400)
+    existing = {n.id: n for n in mapa.nodos}
+    limit = min(20, remaining)
+    prompt = (f"Desglosa exclusivamente el concepto {target.concepto} del curso {curso}. Descripción: {target.descripcion}. "
+              f"Propón hasta {limit} subconceptos nuevos, específicos y evaluables, en 1 a 3 niveles. Si ya está suficientemente desglosado, devuelve nodos vacíos. "
+              "Evita repetir conceptos existentes o inventar material. Usa id único y padre_id null para hijos directos del concepto seleccionado, o id de otro nodo nuevo para niveles inferiores. "
+              "Usa conexiones adicionales solo si son relaciones reales entre nodos nuevos. Descripciones de una frase; fórmulas y condiciones si corresponde. "
+              "Conceptos ya existentes (no repetir): " + '; '.join(n.concepto for n in mapa.nodos) +
+              "\nTemario: " + '; '.join(temas) + "\nApuntes:\n" + contexto[:48000])
+    extra = _generar_json([prompt], MapaConocimiento)
+    names = {key(n.concepto) for n in mapa.nodos} | {key(curso)}
+    accepted = {}
+    for n in extra.nodos:
+        k = key(n.concepto)
+        if not k or k in names or not n.id or n.id in accepted:
+            continue
+        if len(accepted) >= limit:
+            break
+        names.add(k)
+        accepted[n.id] = n
+    if not accepted:
+        return mapa
+    # Give additions fresh IDs; malformed parent chains are attached to the chosen branch.
+    remap = {}
+    used = set(existing) | {'@curso'}
+    for old in accepted:
+        i = len(used)
+        while f'exp_{i}' in used:
+            i += 1
+        remap[old] = f'exp_{i}'
+        used.add(remap[old])
+    additions = []
+    for old, n in accepted.items():
+        parent = n.padre_id
+        visited = {old}
+        at = parent
+        while at in accepted and at not in visited:
+            visited.add(at)
+            at = accepted[at].padre_id
+        if at in visited:
+            parent = None
+        additions.append(n.model_copy(update={'id': remap[old], 'padre_id': remap.get(parent, nodo_id)}))
+    links = []
+    seen = set()
+    for l in extra.conexiones:
+        a, b = remap.get(l.origen), remap.get(l.destino)
+        if a and b and a != b and (a,b) not in seen:
+            seen.add((a,b))
+            links.append(l.model_copy(update={'origen':a,'destino':b}))
+    return mapa.model_copy(update={'nodos': mapa.nodos + additions, 'conexiones': mapa.conexiones + links,
+                                  'ruta_recomendada': mapa.ruta_recomendada + [n.id for n in additions]})
+
 
 def teachback_turno(curso: str, tema: str, contexto: str, historial: list[dict], explicacion: str) -> TeachBack:
     if modo_demo():
-        return TeachBack(respuesta_ia="Creo que entendí la idea general, pero no estoy seguro de cómo se aplica.", pregunta=f"¿Podrías explicarme con un ejemplo cómo se relaciona {tema} con un problema de {curso}?", comprension=65, vacios=["Falta un ejemplo aplicado", "No se explicó el vínculo con otros conceptos"], siguiente_reto="Dame un ejemplo cotidiano y señala qué dato necesitarías para aplicar el concepto.")
+        return TeachBack(es_demo=True, respuesta_ia="Creo que entendí la idea general, pero no estoy seguro de cómo se aplica.", pregunta=f"¿Podrías explicarme con un ejemplo cómo se relaciona {tema} con un problema de {curso}?", comprension=65, vacios=["Falta un ejemplo aplicado", "No se explicó el vínculo con otros conceptos"], siguiente_reto="Dame un ejemplo cotidiano y señala qué dato necesitarías para aplicar el concepto.")
     prompt=(f"Actúa como un estudiante principiante que está aprendiendo {tema} en el curso {curso}. El usuario es quien enseña. No finjas entender si faltan pasos: formula dudas concretas, detecta saltos lógicos y plantea un caso donde la explicación pueda fallar. "
             "Evalúa la explicación más reciente con comprension de 0 a 100; vacios debe listar conceptos o pasos omitidos. respuesta_ia debe sonar como estudiante, pregunta debe ser una sola pregunta útil y siguiente_reto un desafío breve. "
             "Adáptate a lo que ya te enseñaron y no reveles de inmediato una solución completa. Usa como referencia el material disponible, sin contradecirlo.\nMaterial:\n" + contexto[:10000] + "\nConversación previa:\n" + str(historial[-8:])[:5000] + "\nExplicación nueva del usuario:\n" + explicacion[:4000])
-    return _generar_json([prompt], TeachBack)
+    resultado = _generar_json([prompt], TeachBack)
+    resultado.es_demo = False
+    resultado.comprension = max(0, min(100, resultado.comprension))
+    return resultado
 
 
 class RevisionOral(BaseModel):

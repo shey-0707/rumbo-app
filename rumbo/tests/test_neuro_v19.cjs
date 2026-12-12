@@ -1,0 +1,11 @@
+const assert=require('node:assert/strict'), fs=require('node:fs'),vm=require('node:vm');
+const s=fs.readFileSync('app/static/index.html','utf8'),ctx=vm.createContext({});
+vm.runInContext(s.slice(s.indexOf('const neuroKey='),s.indexOf('pintaMapa=function(){',s.indexOf('const neuroKey=')))+';this.layout=neuroLayout;this.status=neuroStatus;this.key=neuroKey;',ctx);
+const n=(id,p)=>({id,concepto:id,...(p===undefined?{}:{padre_id:p})});
+let g=ctx.layout({nodos:[n('a'),n('b'),n('c'),n('d')],conexiones:[{origen:'a',destino:'b'},{origen:'b',destino:'c'},{origen:'c',destino:'a'},{origen:'missing',destino:'d'}]},'Curso');
+assert.equal(g.nodes.length,4);assert.equal(g.links.length,3);for(const x of g.nodes){let p=x.id,seen=new Set();while(p!=='@curso'){assert(!seen.has(p));seen.add(p);p=g.parent.get(p);assert(p)}assert(Number.isFinite(x.x)&&Number.isFinite(x.y))}
+g=ctx.layout({nodos:[n('a',null),n('b','a'),n('c',null),n('d','c')],conexiones:[{origen:'b',destino:'c'}]},'Curso');assert.equal(g.parent.get('b'),'a');assert.equal(g.parent.get('c'),'@curso');assert.equal(g.children.get('@curso').length,2);
+assert.equal(ctx.status(null).key,'unknown');assert.equal(ctx.status({score:0}).key,'review');assert.equal(ctx.status({score:60}).key,'learning');assert.equal(ctx.status({score:80}).key,'mastered');assert.equal(ctx.key('  Probabilidád  '),'probabilidad');
+assert(s.includes('ai-spinner')&&!s.includes('ai-motion')&&!s.includes('aiBar')&&s.includes('aiElapsed'));assert(s.includes('finished++;')&&s.includes('aiEnd()'));console.log('NeuroLearn: jerarquía, ciclos, enlaces, dominio y carga verificados');
+const dense=[];for(let i=0;i<8;i++){dense.push(n('r'+i,null));for(let j=0;j<3;j++){dense.push(n('s'+i+'_'+j,'r'+i));for(let k=0;k<4;k++)dense.push(n('l'+i+'_'+j+'_'+k,'s'+i+'_'+j))}};
+g=ctx.layout({nodos:dense,conexiones:[]},'Curso');assert.equal(g.nodes.length,128);assert.equal(g.children.get('@curso').length,8);assert(g.nodes.every(x=>Number.isFinite(x.x)&&Number.isFinite(x.y)&&x.depth<=3));assert.equal(new Set(g.nodes.map(x=>`${x.x},${x.y}`)).size,128);assert(s.includes('neuroExpand')&&s.includes('neuroFocus'));console.log('Mapa de 128 nodos y 3 niveles: posiciones distintas y finitas.');
