@@ -22,7 +22,7 @@ RESPALDO = [m.strip() for m in os.getenv("GEMINI_RESPALDO", "gemini-3.1-flash-li
 LIMITE_INLINE = 15 * 1024 * 1024  # por encima de esto los archivos van por la Files API
 # IA local con Gemma (Ollama): "auto" = se usa si no hay internet o se acabó la cuota; "siempre"; "no".
 IA_LOCAL = os.getenv("IA_LOCAL", "auto").lower()
-AVISO_LOCAL = "🔌 Respondido con Gemma en tu computadora (Gemini no estaba disponible).\n\n"
+AVISO_LOCAL = "Respondido mediante el proveedor alternativo configurado.\n\n"
 
 
 
@@ -175,7 +175,7 @@ def _local(contents, schema) -> str:
     try:
         return local_ai.generar(contents, schema)
     except local_ai.SinIALocal as e:
-        raise ErrorGemini(str(e), 503) from e
+        raise ErrorGemini(str(e), e.http) from e
 
 
 def ultimo_motor() -> str:
@@ -188,22 +188,27 @@ _ESTADO = threading.local()
 
 
 def _llamar(contents, config=None, schema: Optional[dict] = None) -> str:
-    """Gemini con reintentos y modelos de respaldo; si no hay internet o cuota, Gemma local (Ollama)."""
+    """Conserva el motivo de fallo de cada proveedor sin exponer datos privados."""
     from . import local_ai
 
     _ESTADO.motor = "gemini"
     if IA_LOCAL == "siempre" or (IA_LOCAL != "no" and modo_sin_gemini()):
         _ESTADO.motor = "gemma"
-        return _local(contents, schema)
+        try:
+            return _local(contents, schema)
+        except ErrorGemini as e:
+            motivo = "Gemini desactivado por IA_LOCAL=siempre." if IA_LOCAL == "siempre" else "Gemini sin credenciales configuradas."
+            raise ErrorGemini(f"{motivo} Alternativa: {e}", e.http) from e
     try:
         return _llamar_gemini(_a_gemini(contents), config)
     except ErrorGemini as e:
-        # Sin conexión, cuota agotada o Gemini caído → Gemma remota o local si está configurada.
-        if IA_LOCAL != "no" and e.http in (429, 503) and local_ai.disponible():
+        if IA_LOCAL != "no" and e.http in (429, 502, 503, 403) and local_ai.disponible():
             _ESTADO.motor = "gemma"
-            return _local(contents, schema)
-        if e.http == 503 and IA_LOCAL != "no":
-            raise ErrorGemini(str(e) + " Revisa la configuración del servicio Gemma.", 503) from e
+            try:
+                return _local(contents, schema)
+            except ErrorGemini as alternativo:
+                codigo = 429 if 429 in (e.http, alternativo.http) else alternativo.http
+                raise ErrorGemini(f"Gemini: {e} Alternativa: {alternativo}", codigo) from alternativo
         raise
 
 

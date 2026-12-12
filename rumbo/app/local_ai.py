@@ -24,7 +24,32 @@ _cache = {"t": 0.0, "ok": False}
 
 
 class SinIALocal(Exception):
-    pass
+    def __init__(self, mensaje, http=503, *, alcance="", espera=None):
+        super().__init__(mensaje)
+        self.http, self.alcance, self.espera = http, alcance, espera
+
+
+def modelo_respaldo():
+    """Respaldo gratuito explícito; jamás selecciona modelos de pago automáticamente."""
+    modelo = os.getenv("OPENROUTER_FREE_FALLBACK", "").strip()
+    if (modelo == "openrouter/free" or modelo.endswith(":free")) and modelo != GEMMA_MODEL:
+        if OPENROUTER_URL == "https://openrouter.ai/api/v1":
+            return modelo
+    return ""
+
+
+def _error_limite(exc, detalle):
+    try:
+        metadata = json.loads(detalle).get("error", {}).get("metadata", {}) or {}
+        alcance = str(metadata.get("limit_source", ""))
+    except (ValueError, AttributeError, TypeError):
+        alcance = ""
+    try:
+        espera = float(exc.headers.get("Retry-After", ""))
+    except (AttributeError, ValueError, TypeError):
+        espera = None
+    return SinIALocal("OpenRouter alcanzó un límite de solicitudes (HTTP 429). Consulta la cuota y vuelve a intentarlo cuando se restablezca.", 429, alcance=alcance, espera=espera)
+
 
 
 def _ollama_disponible(forzar: bool = False) -> bool:
@@ -86,14 +111,14 @@ def _preparar_contenidos(contents: list):
     return "\n\n".join(textos), imagenes
 
 
-def _generar_openrouter(contents: list, schema: dict | None = None) -> str:
+def _generar_openrouter(contents: list, schema: dict | None = None, modelo: str | None = None) -> str:
     texto, imagenes = _preparar_contenidos(contents)
     partes = [{"type": "text", "text": texto or "Responde a la solicitud."}]
     for b64, mime in imagenes:
         partes.append({"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}})
 
     mensaje = {"role": "user", "content": partes if imagenes else texto}
-    payload = {"model": GEMMA_MODEL, "messages": [mensaje], "stream": False, "temperature": 0.2}
+    payload = {"model": modelo or GEMMA_MODEL, "messages": [mensaje], "stream": False, "temperature": 0.2}
     if schema:
         # Gemma 4 en OpenRouter admite modo JSON. Incluimos el esquema en el
         # mensaje porque el endpoint gratuito no garantiza validación estricta.
@@ -112,14 +137,19 @@ def _generar_openrouter(contents: list, schema: dict | None = None) -> str:
     try:
         with urllib.request.urlopen(req, timeout=180) as r:
             data = json.load(r)
-        return data["choices"][0]["message"]["content"]
+        texto = data["choices"][0]["message"]["content"]
+        if not isinstance(texto, str) or not texto.strip():
+            raise SinIALocal("OpenRouter devolvió una respuesta vacía.", 502)
+        return texto
     except urllib.error.HTTPError as exc:
-        detalle = exc.read().decode(errors="ignore")[:350]
+        detalle = exc.read().decode(errors="ignore")
         if exc.code == 429:
-            raise SinIALocal("Gemma alcanzó el límite de solicitudes del proveedor. Inténtalo más tarde.") from exc
+            raise _error_limite(exc, detalle) from exc
         if exc.code in (401, 403):
-            raise SinIALocal("La clave de Gemma no es válida o no tiene permisos. Revisa OPENROUTER_API_KEY.") from exc
-        raise SinIALocal(f"El servicio remoto de Gemma respondió HTTP {exc.code}: {detalle}") from exc
+            raise SinIALocal("OpenRouter rechazó la clave o los permisos. Revisa OPENROUTER_API_KEY.", exc.code) from exc
+        raise SinIALocal(f"OpenRouter respondió HTTP {exc.code}.", exc.code) from exc
+    except SinIALocal:
+        raise
     except (KeyError, IndexError, TypeError, json.JSONDecodeError) as exc:
         raise SinIALocal("El servicio remoto de Gemma devolvió una respuesta inesperada.") from exc
     except Exception as exc:  # noqa: BLE001
@@ -159,13 +189,37 @@ def _generar_ollama(contents: list, schema: dict | None = None) -> str:
 
 
 def generar(contents: list, schema: dict | None = None) -> str:
-    """Genera con Gemma remoto si está configurado; si no, usa Ollama local."""
+    """Gemma remoto, respaldo gratuito opcional y Ollama si está disponible."""
+    errores = []
     if OPENROUTER_KEY:
         try:
             return _generar_openrouter(contents, schema)
-        except SinIALocal:
-            if not _ollama_disponible():
-                raise
+        except SinIALocal as exc:
+            errores.append(exc)
+            # Solo un reintento breve, cuando el proveedor indica cuándo hacerlo.
+            if exc.http == 429 and exc.espera is not None and 0 < exc.espera <= 10:
+                time.sleep(exc.espera)
+                try:
+                    return _generar_openrouter(contents, schema)
+                except SinIALocal as segundo:
+                    errores.append(segundo)
+                    exc = segundo
+            respaldo = modelo_respaldo()
+            # No insistir con otro modelo si el límite afecta a toda la cuenta.
+            general = (exc.alcance.startswith("openrouter_") or
+                       exc.alcance in {"account", "key", "global"})
+            if respaldo and exc.http in (429, 404, 502, 503, 504) and not general:
+                try:
+                    return _generar_openrouter(contents, schema, modelo=respaldo)
+                except SinIALocal as otro:
+                    errores.append(otro)
     if _ollama_disponible():
-        return _generar_ollama(contents, schema)
+        try:
+            return _generar_ollama(contents, schema)
+        except SinIALocal as exc:
+            errores.append(exc)
+    if errores:
+        mensajes = list(dict.fromkeys(str(e) for e in errores))
+        codigo = 429 if any(e.http == 429 for e in errores) else errores[-1].http
+        raise SinIALocal(" ".join(mensajes), codigo) from errores[-1]
     raise SinIALocal("Gemma no está configurado. En la nube configura OPENROUTER_API_KEY; en local, inicia Ollama y descarga el modelo.")
